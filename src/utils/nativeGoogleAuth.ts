@@ -43,10 +43,13 @@ export async function signInWithNativeGoogle(): Promise<NativeGoogleSignInResult
 
   await ensureNativeGoogleInitialized();
 
+  // Omit `scopes` intentionally: @capgo/capacitor-social-login automatically
+  // includes openid, userinfo.email, and userinfo.profile by default. Passing
+  // any `scopes` array triggers custom-scope OAuth authorization and fails on
+  // stock BridgeActivity ("You CANNOT use scopes without modifying the main activity").
   const response = await SocialLogin.login({
     provider: 'google',
     options: {
-      scopes: ['email', 'profile'],
       style: 'standard',
     },
   });

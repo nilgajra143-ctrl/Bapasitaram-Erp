@@ -80,6 +80,9 @@ jobs:
       - name: Apply Vivo Camera, Gallery & WhatsApp Manifest Permissions
         run: node android-setup/prepare-android-manifest.mjs
 
+      - name: Configure Android MainActivity for Native Google Sign-In
+        run: node android-setup/prepare-android-mainactivity.mjs
+
       - name: Inject Optional google-services.json From Encrypted Secret (If Configured Later)
         env:
           GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_B64 }}

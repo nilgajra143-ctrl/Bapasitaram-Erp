@@ -70,6 +70,9 @@ jobs:
       - name: Apply Vivo Camera, Gallery & WhatsApp Manifest Permissions
         run: node android-setup/prepare-android-manifest.mjs
 
+      - name: Configure Android MainActivity for Native Google Sign-In
+        run: node android-setup/prepare-android-mainactivity.mjs
+
       - name: Inject Optional Stable Debug Keystore From Encrypted Secret
         env:
           DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}

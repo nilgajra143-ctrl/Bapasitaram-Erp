@@ -3360,12 +3360,41 @@ test('Native Android Google Sign-In uses @capgo/capacitor-social-login with exis
   // 3. Native Android Google Sign-In uses Credential Manager + signInWithCredential while preserving PC Web popup
   assert.match(nativeAuthSrc, /skipAuthOnlyAuthorizationAfterSignIn:\s*true/);
   assert.match(nativeAuthSrc, /webClientId:\s*GOOGLE_WEB_CLIENT_ID/);
+  assert.doesNotMatch(nativeAuthSrc, /scopes\s*:\s*\[/);
   assert.match(loginSrc, /signInWithNativeGoogle/);
   assert.match(loginSrc, /GoogleAuthProvider\.credential\(idToken\)/);
   assert.match(loginSrc, /signInWithCredential\(auth, credential\)/);
   assert.match(loginSrc, /signInWithPopup\(auth, googleProvider\)/);
   assert.doesNotMatch(loginSrc, /signInWithRedirect/);
   assert.match(appSrc, /signOutNativeGoogle/);
+
+  // 3b. Verify MainActivity.java patcher implements ModifiedMainActivityForSocialLoginPlugin cleanly and is wired in CI
+  const mainActHelperUrl = new URL(
+    '../android-setup/prepare-android-mainactivity.mjs',
+    import.meta.url
+  );
+  const { patchAndroidMainActivityJava } = await import(mainActHelperUrl.href);
+  const stockMainActivity = `package com.bapasitaram.transporterp;\n\nimport com.getcapacitor.BridgeActivity;\n\npublic class MainActivity extends BridgeActivity {}\n`;
+  const patchedMainActivity = patchAndroidMainActivityJava(stockMainActivity);
+  assert.match(patchedMainActivity, /^package com\.bapasitaram\.transporterp;/m);
+  assert.match(patchedMainActivity, /implements ModifiedMainActivityForSocialLoginPlugin/);
+  assert.match(patchedMainActivity, /handleGoogleLoginIntent\(requestCode, data\)/);
+  assert.match(patchedMainActivity, /IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin/);
+  assert.equal(patchAndroidMainActivityJava(patchedMainActivity), patchedMainActivity);
+  assert.throws(() =>
+    patchAndroidMainActivityJava('package com.wrong.app;\npublic class MainActivity {}')
+  );
+
+  const debugWfSrc = fs.readFileSync(
+    path.join(ROOT_DIR, '.github/workflows/android-debug-apk.yml'),
+    'utf8'
+  );
+  const releaseWfSrc = fs.readFileSync(
+    path.join(ROOT_DIR, '.github/workflows/android-release-apk.yml'),
+    'utf8'
+  );
+  assert.match(debugWfSrc, /prepare-android-mainactivity\.mjs/);
+  assert.match(releaseWfSrc, /prepare-android-mainactivity\.mjs/);
 
   // 4. Verify google-services.json validator catches mismatches & missing SHA-1 client_type=1
   const verifyScriptUrl = new URL('../android-setup/verify-google-services.mjs', import.meta.url);
