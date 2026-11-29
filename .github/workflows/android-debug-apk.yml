@@ -4,7 +4,9 @@ name: Android Debug APK (Vivo Test)
 # - Free on GitHub Actions ubuntu-latest (no paid services, no Android Studio on PC).
 # - Caches npm, node_modules, and Gradle caches/wrapper for fast repeat builds.
 # - Preserves strict deterministic npm ci lockfile resolution.
-# - Requires ZERO signing credentials or private keys.
+# - Supports optional GitHub Encrypted Secrets for google-services.json and stable debug.keystore
+#   (injected strictly during build and deleted in if: always()).
+# - Prints ONLY public SHA-1 and SHA-256 certificate digests of the compiled APK.
 # - Keeps the compiled APK as a Private Workflow Artifact (never published).
 on:
   workflow_dispatch:
@@ -68,6 +70,31 @@ jobs:
       - name: Apply Vivo Camera, Gallery & WhatsApp Manifest Permissions
         run: node android-setup/prepare-android-manifest.mjs
 
+      - name: Inject Optional Stable Debug Keystore From Encrypted Secret
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_B64" ]; then
+            mkdir -p "$HOME/.android"
+            echo "$DEBUG_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
+            chmod 600 "$HOME/.android/debug.keystore"
+            echo "Restored reusable debug.keystore from GitHub Encrypted Secret (stable SHA-1 across builds)."
+          else
+            echo "ANDROID_DEBUG_KEYSTORE_B64 not set; Gradle will use an ephemeral runner debug.keystore."
+          fi
+
+      - name: Inject & Verify Optional google-services.json From Encrypted Secret
+        env:
+          GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_B64" ]; then
+            echo "$GOOGLE_SERVICES_B64" | base64 --decode > android/app/google-services.json
+            chmod 600 android/app/google-services.json
+            node android-setup/verify-google-services.mjs
+          else
+            echo "WARNING: ANDROID_GOOGLE_SERVICES_JSON_B64 secret is not configured yet. Add it in GitHub Repository Secrets for Firebase Android Google Sign-In."
+          fi
+
       - name: Cache Gradle Dependencies & Wrapper
         id: cache-gradle
         uses: actions/cache@v4
@@ -101,6 +128,20 @@ jobs:
           cp "$APK_SOURCE" "dist-apk/Bapasitaram-ERP-debug.apk"
           sha256sum "dist-apk/Bapasitaram-ERP-debug.apk" > "dist-apk/Bapasitaram-ERP-debug.apk.sha256"
           ls -lh dist-apk/
+
+      - name: Print Debug APK Public Certificate Fingerprints (SHA-1 / SHA-256 Only)
+        run: |
+          BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/36.0.0"
+          echo "=== Compiled Debug APK Public Certificate Fingerprints (Safe for Firebase Console) ==="
+          "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "dist-apk/Bapasitaram-ERP-debug.apk" \
+            | grep -E "Signer #1 certificate (SHA-1|SHA-256) digest:"
+          echo "=== End of Public Fingerprints (No private keys or passwords printed) ==="
+
+      - name: Cleanup Temporary Secret Files
+        if: always()
+        run: |
+          rm -f "$HOME/.android/debug.keystore"
+          rm -f android/app/google-services.json
 
       - name: Upload Private Debug APK Artifact
         uses: actions/upload-artifact@v4

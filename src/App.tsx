@@ -69,6 +69,7 @@ import {
   applyAndroidStatusBarTheme,
   shouldUseAndroidMobileShell,
 } from './utils/capacitorPlatform';
+import { signOutNativeGoogle } from './utils/nativeGoogleAuth';
 import { DashboardView } from './components/DashboardView';
 import { VehiclesView } from './components/VehiclesView';
 import { ExpiryNotificationsView } from './components/ExpiryNotificationsView';
@@ -807,6 +808,7 @@ function ErpAppContent() {
 
   const handleSignOut = async () => {
     await signOut(auth);
+    await signOutNativeGoogle();
     setActiveSection('dashboard');
     setEditingTrip(null);
     setPreselectedPartyId(null);

@@ -3247,7 +3247,12 @@ test('GitHub Actions cloud APK workflows separate Debug and Release builds, requ
   assert.match(debugWf, /npm ci --no-audit --no-fund/);
   assert.match(debugWf, /~\/\.gradle\/caches/);
   assert.match(debugWf, /~\/\.gradle\/wrapper/);
-  assert.doesNotMatch(debugWf, /secrets\./);
+  assert.match(debugWf, /ANDROID_GOOGLE_SERVICES_JSON_B64/);
+  assert.match(debugWf, /ANDROID_DEBUG_KEYSTORE_B64/);
+  assert.match(debugWf, /verify-google-services\.mjs/);
+  assert.match(debugWf, /apksigner" verify --print-certs/);
+  assert.match(debugWf, /if:\s*always\(\)/);
+  assert.doesNotMatch(debugWf, /ANDROID_KEYSTORE_PASSWORD|ANDROID_KEY_PASSWORD/);
 
   // 2. Release workflow: separate manual workflow, defaults to unsigned_dry_run (no signing creds required yet),
   //    uses GitHub Encrypted Secrets only in signed_with_secrets mode, cleans up temp files always
@@ -3321,6 +3326,94 @@ test('GitHub Actions cloud APK workflows separate Debug and Release builds, requ
   assert.match(printShaWf, /SHA1\|SHA256/);
   assert.doesNotMatch(printShaWf, /\$\{\{\s*secrets\./);
   assert.doesNotMatch(printShaWf, /assembleDebug|assembleRelease/);
+});
+
+test('Native Android Google Sign-In uses @capgo/capacitor-social-login with existing Firebase project, preserves PC Web popup login, and validates google-services.json', async () => {
+  const capConfigSrc = fs.readFileSync(path.join(ROOT_DIR, 'capacitor.config.ts'), 'utf8');
+  const firebaseSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/firebase.ts'), 'utf8');
+  const nativeAuthSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/utils/nativeGoogleAuth.ts'),
+    'utf8'
+  );
+  const loginSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/components/AdminLogin.tsx'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+  const webFirebaseCfg = JSON.parse(
+    fs.readFileSync(path.join(ROOT_DIR, 'firebase-applet-config.json'), 'utf8')
+  );
+
+  // 1. Plugin installed & capacitor.config.ts bundles ONLY Google provider
+  assert.ok(pkgJson.dependencies['@capgo/capacitor-social-login']);
+  assert.match(capConfigSrc, /appId:\s*'com\.bapasitaram\.transporterp'/);
+  assert.match(capConfigSrc, /SocialLogin:/);
+  assert.match(capConfigSrc, /google:\s*true/);
+  assert.match(capConfigSrc, /facebook:\s*false/);
+  assert.match(capConfigSrc, /apple:\s*false/);
+  assert.match(capConfigSrc, /twitter:\s*false/);
+
+  // 2. Existing Firebase project & Web OAuth Client ID reused without creating a new project
+  assert.equal(webFirebaseCfg.projectId, 'project-bb532c5d-caa8-4900-a11');
+  assert.equal(webFirebaseCfg.firestoreDatabaseId, 'ai-studio-914e08fc-768d-4fdb-a892-abe3b764cf48');
+  assert.ok(webFirebaseCfg.oAuthClientId.endsWith('.apps.googleusercontent.com'));
+  assert.match(firebaseSrc, /export const GOOGLE_WEB_CLIENT_ID/);
+
+  // 3. Native Android Google Sign-In uses Credential Manager + signInWithCredential while preserving PC Web popup
+  assert.match(nativeAuthSrc, /skipAuthOnlyAuthorizationAfterSignIn:\s*true/);
+  assert.match(nativeAuthSrc, /webClientId:\s*GOOGLE_WEB_CLIENT_ID/);
+  assert.match(loginSrc, /signInWithNativeGoogle/);
+  assert.match(loginSrc, /GoogleAuthProvider\.credential\(idToken\)/);
+  assert.match(loginSrc, /signInWithCredential\(auth, credential\)/);
+  assert.match(loginSrc, /signInWithPopup\(auth, googleProvider\)/);
+  assert.doesNotMatch(loginSrc, /signInWithRedirect/);
+  assert.match(appSrc, /signOutNativeGoogle/);
+
+  // 4. Verify google-services.json validator catches mismatches & missing SHA-1 client_type=1
+  const verifyScriptUrl = new URL('../android-setup/verify-google-services.mjs', import.meta.url);
+  const { validateGoogleServicesConfig } = await import(verifyScriptUrl.href);
+
+  const validConfig = {
+    project_info: { project_id: 'project-bb532c5d-caa8-4900-a11' },
+    client: [
+      {
+        client_info: {
+          android_client_info: { package_name: 'com.bapasitaram.transporterp' },
+        },
+        oauth_client: [
+          { client_id: 'android-client.apps.googleusercontent.com', client_type: 1 },
+          { client_id: webFirebaseCfg.oAuthClientId, client_type: 3 },
+        ],
+      },
+    ],
+  };
+  const okResult = validateGoogleServicesConfig(validConfig, {
+    projectId: 'project-bb532c5d-caa8-4900-a11',
+    packageName: 'com.bapasitaram.transporterp',
+    webClientId: webFirebaseCfg.oAuthClientId,
+  });
+  assert.equal(okResult.valid, true);
+  assert.equal(okResult.errors.length, 0);
+  assert.equal(okResult.warnings.length, 0);
+
+  const wrongProjectAndPkg = validateGoogleServicesConfig({
+    project_info: { project_id: 'wrong-project' },
+    client: [{ client_info: { android_client_info: { package_name: 'com.wrong.app' } } }],
+  });
+  assert.equal(wrongProjectAndPkg.valid, false);
+  assert.equal(wrongProjectAndPkg.errors.length, 2);
+
+  const missingSha1Client = validateGoogleServicesConfig({
+    project_info: { project_id: 'project-bb532c5d-caa8-4900-a11' },
+    client: [
+      {
+        client_info: {
+          android_client_info: { package_name: 'com.bapasitaram.transporterp' },
+        },
+        oauth_client: [{ client_id: webFirebaseCfg.oAuthClientId, client_type: 3 }],
+      },
+    ],
+  });
+  assert.equal(missingSha1Client.valid, true);
+  assert.ok(missingSha1Client.warnings.some((w: string) => w.includes('client_type=1')));
 });
 
 

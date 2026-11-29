@@ -86,7 +86,8 @@ jobs:
         run: |
           if [ -n "$GOOGLE_SERVICES_B64" ]; then
             echo "$GOOGLE_SERVICES_B64" | base64 --decode > android/app/google-services.json
-            echo "Applied google-services.json from GitHub Encrypted Secret."
+            chmod 600 android/app/google-services.json
+            node android-setup/verify-google-services.mjs
           else
             echo "ANDROID_GOOGLE_SERVICES_JSON_B64 not set; continuing with existing web Firebase config."
           fi
