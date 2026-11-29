@@ -135,10 +135,16 @@ jobs:
       - name: Print Debug APK Public Certificate Fingerprints (SHA-1 / SHA-256 Only)
         run: |
           BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/36.0.0"
+          CERT_OUTPUT=$("$BUILD_TOOLS_DIR/apksigner" verify --print-certs "dist-apk/Bapasitaram-ERP-debug.apk")
+          APK_SHA1=$(echo "$CERT_OUTPUT" | awk -F': ' '/Signer #1 certificate SHA-1 digest:/ {print $2; exit}')
+          APK_SHA256=$(echo "$CERT_OUTPUT" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print $2; exit}')
+          SHA1_COLON=$(echo "$APK_SHA1" | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//')
+          SHA256_COLON=$(echo "$APK_SHA256" | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//')
           echo "=== Compiled Debug APK Public Certificate Fingerprints (Safe for Firebase Console) ==="
-          "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "dist-apk/Bapasitaram-ERP-debug.apk" \
-            | grep -E "Signer #1 certificate (SHA-1|SHA-256) digest:"
+          echo "SHA-1   (Firebase format): $SHA1_COLON"
+          echo "SHA-256 (Firebase format): $SHA256_COLON"
           echo "=== End of Public Fingerprints (No private keys or passwords printed) ==="
+          node android-setup/verify-google-services.mjs --apk-sha1 "$APK_SHA1"
 
       - name: Cleanup Temporary Secret Files
         if: always()

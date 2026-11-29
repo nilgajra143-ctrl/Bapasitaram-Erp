@@ -3395,10 +3395,24 @@ test('Native Android Google Sign-In uses @capgo/capacitor-social-login with exis
   );
   assert.match(debugWfSrc, /prepare-android-mainactivity\.mjs/);
   assert.match(releaseWfSrc, /prepare-android-mainactivity\.mjs/);
+  assert.match(debugWfSrc, /verify-google-services\.mjs --apk-sha1/);
 
-  // 4. Verify google-services.json validator catches mismatches & missing SHA-1 client_type=1
+  // 3c. Verify [16] Account reauth failed produces accurate OAuth consent + SHA-1 diagnostics (never misclassified as cancellation)
+  assert.match(nativeAuthSrc, /filterByAuthorizedAccounts:\s*false/);
+  assert.match(nativeAuthSrc, /autoSelectEnabled:\s*false/);
+  assert.match(nativeAuthSrc, /combined\.includes\('reauth failed'\)\s*\|\|\s*combined\.includes\('\[16\]'\)/);
+  assert.match(nativeAuthSrc, /OAuth Consent Screen/);
+  assert.match(nativeAuthSrc, /Test users/);
+
+  // 4. Verify google-services.json validator catches mismatches, missing SHA-1 client_type=1, and APK SHA-1 certificate_hash mismatch
   const verifyScriptUrl = new URL('../android-setup/verify-google-services.mjs', import.meta.url);
-  const { validateGoogleServicesConfig } = await import(verifyScriptUrl.href);
+  const { validateGoogleServicesConfig, formatSha1WithColons } = await import(verifyScriptUrl.href);
+
+  const sampleSha1Hex = 'a1b2c3d4e5f60718293a4b5c6d7e8f9011223344';
+  assert.equal(
+    formatSha1WithColons(sampleSha1Hex),
+    'A1:B2:C3:D4:E5:F6:07:18:29:3A:4B:5C:6D:7E:8F:90:11:22:33:44'
+  );
 
   const validConfig = {
     project_info: { project_id: 'project-bb532c5d-caa8-4900-a11' },
@@ -3408,7 +3422,14 @@ test('Native Android Google Sign-In uses @capgo/capacitor-social-login with exis
           android_client_info: { package_name: 'com.bapasitaram.transporterp' },
         },
         oauth_client: [
-          { client_id: 'android-client.apps.googleusercontent.com', client_type: 1 },
+          {
+            client_id: 'android-client.apps.googleusercontent.com',
+            client_type: 1,
+            android_info: {
+              package_name: 'com.bapasitaram.transporterp',
+              certificate_hash: sampleSha1Hex,
+            },
+          },
           { client_id: webFirebaseCfg.oAuthClientId, client_type: 3 },
         ],
       },
@@ -3418,10 +3439,22 @@ test('Native Android Google Sign-In uses @capgo/capacitor-social-login with exis
     projectId: 'project-bb532c5d-caa8-4900-a11',
     packageName: 'com.bapasitaram.transporterp',
     webClientId: webFirebaseCfg.oAuthClientId,
+    apkSha1: sampleSha1Hex,
   });
   assert.equal(okResult.valid, true);
   assert.equal(okResult.errors.length, 0);
   assert.equal(okResult.warnings.length, 0);
+
+  const mismatchedApkSha1 = validateGoogleServicesConfig(validConfig, {
+    projectId: 'project-bb532c5d-caa8-4900-a11',
+    packageName: 'com.bapasitaram.transporterp',
+    webClientId: webFirebaseCfg.oAuthClientId,
+    apkSha1: 'ffffffffffffffffffffffffffffffffffffffff',
+  });
+  assert.equal(mismatchedApkSha1.valid, true);
+  assert.ok(
+    mismatchedApkSha1.warnings.some((w: string) => w.includes('NOT registered in google-services.json'))
+  );
 
   const wrongProjectAndPkg = validateGoogleServicesConfig({
     project_info: { project_id: 'wrong-project' },

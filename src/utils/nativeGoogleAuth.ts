@@ -51,6 +51,8 @@ export async function signInWithNativeGoogle(): Promise<NativeGoogleSignInResult
     provider: 'google',
     options: {
       style: 'standard',
+      filterByAuthorizedAccounts: false,
+      autoSelectEnabled: false,
     },
   });
 
@@ -99,6 +101,10 @@ export function formatAndroidGoogleSignInError(err: unknown): string {
   const code = (err as { code?: string })?.code || '';
   const combined = `${code} ${rawMessage}`.toLowerCase();
 
+  if (combined.includes('reauth failed') || combined.includes('[16]')) {
+    return `Android Google Sign-In failed ([16] Account reauth failed). Check: (1) this exact installed APK's SHA-1 is registered for com.bapasitaram.transporterp in Firebase project project-bb532c5d-caa8-4900-a11; (2) Google Cloud OAuth Consent Screen is External and your Gmail is added under Test users if in Testing mode; (3) Google Play Services and Google Account sign-in are active on this device.`;
+  }
+
   if (
     combined.includes('cancel') ||
     combined.includes('popup-closed-by-user') ||
@@ -116,9 +122,9 @@ export function formatAndroidGoogleSignInError(err: unknown): string {
     combined.includes('developer_error') ||
     combined.includes('10:') ||
     combined.includes('28444') ||
+    combined.includes('28404') ||
     combined.includes('credential manager rejected') ||
-    combined.includes('no credentials available') ||
-    combined.includes('reauth failed')
+    combined.includes('no credentials available')
   ) {
     return `Android Google Sign-In configuration mismatch (${code || rawMessage}). Verify SHA-1/SHA-256 for com.bapasitaram.transporterp and google-services.json in Firebase project project-bb532c5d-caa8-4900-a11.`;
   }
