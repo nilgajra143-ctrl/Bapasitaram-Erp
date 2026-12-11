@@ -4,7 +4,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { AlertTriangle, RefreshCw, ShieldAlert } from 'lucide-react';
 import {
   collection,
   deleteDoc,
@@ -21,7 +22,6 @@ import {
   auth,
   BOOTSTRAP_ADMIN_EMAIL,
   db,
-  handleFirestoreError,
   OperationType,
 } from './firebase';
 import type {
@@ -62,14 +62,16 @@ import {
 } from './utils/containerPhotoOfflineQueue';
 import { recordAuditLog } from './utils/auditLogger';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { AdminLogin } from './components/AdminLogin';
 import { LayoutShell } from './components/LayoutShell';
 import { MobileAppShell } from './components/MobileAppShell';
 import {
   applyAndroidStatusBarTheme,
   shouldUseAndroidMobileShell,
 } from './utils/capacitorPlatform';
-import { signOutNativeGoogle } from './utils/nativeGoogleAuth';
+import {
+  formatAnonymousAuthError,
+  signInSilentlyAnonymously,
+} from './utils/anonymousAuth';
 import { DashboardView } from './components/DashboardView';
 import { VehiclesView } from './components/VehiclesView';
 import { ExpiryNotificationsView } from './components/ExpiryNotificationsView';
@@ -94,6 +96,9 @@ function ErpAppContent() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authRetrying, setAuthRetrying] = useState(false);
+  const [firestoreAccessError, setFirestoreAccessError] = useState<string | null>(null);
+  const authAttemptRef = useRef<Promise<void> | null>(null);
 
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [editingTrip, setEditingTrip] = useState<Trip | null>(null);
@@ -151,23 +156,49 @@ function ErpAppContent() {
     user && user.emailVerified && user.email === BOOTSTRAP_ADMIN_EMAIL
   );
 
-  // 1. Auth State Observer
+  const startAnonymousSignIn = useCallback(async () => {
+    if (authAttemptRef.current) {
+      return authAttemptRef.current;
+    }
+    setAuthRetrying(true);
+    setAuthError(null);
+
+    const attempt = (async () => {
+      try {
+        await signInSilentlyAnonymously(auth);
+      } catch (err: unknown) {
+        console.error('Firebase Anonymous Authentication error:', err);
+        setAuthError(formatAnonymousAuthError(err));
+        setAuthReady(true);
+      } finally {
+        authAttemptRef.current = null;
+        setAuthRetrying(false);
+      }
+    })();
+
+    authAttemptRef.current = attempt;
+    return attempt;
+  }, []);
+
+  // 1. Silent Firebase Anonymous Authentication on Startup
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (firebaseUser && !firebaseUser.emailVerified) {
-        setAuthError(
-          'Your Google account email is not verified. Please sign in with a verified Google account.'
-        );
-        await signOut(auth);
-        setUser(null);
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      if (!active) return;
+      if (firebaseUser) {
+        setUser(firebaseUser);
+        setAuthError(null);
         setAuthReady(true);
         return;
       }
-      setUser(firebaseUser);
-      setAuthReady(true);
+      setUser(null);
+      void startAnonymousSignIn();
     });
-    return () => unsubscribe();
-  }, []);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [startAnonymousSignIn]);
 
   useEffect(() => {
     if (!user?.uid) {
@@ -180,7 +211,7 @@ function ErpAppContent() {
 
   // 2. Real-time Firestore Listeners (no where+orderBy compound queries; sorted client-side)
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) {
+    if (!authReady || !user) {
       setVehicles([]);
       setParties([]);
       setPartyPayments([]);
@@ -199,11 +230,13 @@ function ErpAppContent() {
       setAuditLogs([]);
       setImportBatches([]);
       setImportedSheetRows([]);
+      setFirestoreAccessError(null);
       setDataLoading(false);
       return;
     }
 
     setDataLoading(true);
+    setFirestoreAccessError(null);
     const readyFlags = {
       vehicles: false,
       parties: false,
@@ -230,14 +263,42 @@ function ErpAppContent() {
       }
     };
 
+    const handleListenerError = (
+      err: unknown,
+      collectionPath: string,
+      flagKey: keyof typeof readyFlags
+    ) => {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(
+        'Firestore listener error:',
+        JSON.stringify({
+          operationType: OperationType.LIST,
+          path: collectionPath,
+          code,
+          error: message,
+          uid: user.uid,
+          isAnonymous: user.isAnonymous,
+        })
+      );
+      if (code === 'permission-denied' || message.toLowerCase().includes('insufficient permissions')) {
+        setFirestoreAccessError(
+          'Anonymous session connected, but current Firestore security rules require a verified email account (email_verified == true). Update and deploy your Firestore rules if you want anonymous sessions to access data.'
+        );
+      } else {
+        setFirestoreAccessError(`Unable to sync ${collectionPath}: ${message}`);
+      }
+      readyFlags[flagKey] = true;
+      checkReady();
+    };
+
     const scopedQuery = (colName: string) =>
       isSuperAdmin
         ? query(collection(db, colName))
         : query(collection(db, colName), where('ownerId', '==', user.uid));
-
-    const erpUsersQuery = isSuperAdmin
-      ? query(collection(db, 'erpUsers'))
-      : query(collection(db, 'erpUsers'), where('email', '==', user.email || ''));
 
     const getMillis = (ts: { toMillis?: () => number } | null | undefined): number =>
       ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now();
@@ -253,7 +314,7 @@ function ErpAppContent() {
         readyFlags.vehicles = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'vehicles')
+      (err) => handleListenerError(err, 'vehicles', 'vehicles')
     );
 
     const unsubParties = onSnapshot(
@@ -267,7 +328,7 @@ function ErpAppContent() {
         readyFlags.parties = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'parties')
+      (err) => handleListenerError(err, 'parties', 'parties')
     );
 
     const unsubPartyPayments = onSnapshot(
@@ -285,7 +346,7 @@ function ErpAppContent() {
         readyFlags.partyPayments = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'partyPayments')
+      (err) => handleListenerError(err, 'partyPayments', 'partyPayments')
     );
 
     const unsubTrips = onSnapshot(
@@ -303,7 +364,7 @@ function ErpAppContent() {
         readyFlags.trips = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'trips')
+      (err) => handleListenerError(err, 'trips', 'trips')
     );
 
     const unsubTripContainerPhotos = onSnapshot(
@@ -317,7 +378,7 @@ function ErpAppContent() {
         readyFlags.tripContainerPhotos = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'tripContainerPhotos')
+      (err) => handleListenerError(err, 'tripContainerPhotos', 'tripContainerPhotos')
     );
 
     const unsubDrivers = onSnapshot(
@@ -331,7 +392,7 @@ function ErpAppContent() {
         readyFlags.drivers = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'drivers')
+      (err) => handleListenerError(err, 'drivers', 'drivers')
     );
 
     const unsubDriverPayments = onSnapshot(
@@ -345,7 +406,7 @@ function ErpAppContent() {
         readyFlags.driverPayments = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'driverPayments')
+      (err) => handleListenerError(err, 'driverPayments', 'driverPayments')
     );
 
     const unsubMaintenance = onSnapshot(
@@ -359,7 +420,7 @@ function ErpAppContent() {
         readyFlags.maintenanceRecords = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'maintenanceRecords')
+      (err) => handleListenerError(err, 'maintenanceRecords', 'maintenanceRecords')
     );
 
     const unsubBills = onSnapshot(
@@ -373,7 +434,7 @@ function ErpAppContent() {
         readyFlags.bills = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'bills')
+      (err) => handleListenerError(err, 'bills', 'bills')
     );
 
     const unsubLorryReceipts = onSnapshot(
@@ -391,7 +452,7 @@ function ErpAppContent() {
         readyFlags.lorryReceipts = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'lorryReceipts')
+      (err) => handleListenerError(err, 'lorryReceipts', 'lorryReceipts')
     );
 
     const unsubSettings = onSnapshot(
@@ -404,22 +465,32 @@ function ErpAppContent() {
         readyFlags.companySettings = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'companySettings')
+      (err) => handleListenerError(err, 'companySettings', 'companySettings')
     );
 
-    const unsubErpUsers = onSnapshot(
-      erpUsersQuery,
-      (snap) => {
-        setErpUsers(
-          snap.docs
-            .map((d) => ({ id: d.id, ...(d.data() as Omit<ErpUser, 'id'>) }))
-            .sort((a, b) => getMillis(b.createdAt) - getMillis(a.createdAt))
-        );
-        readyFlags.erpUsers = true;
-        checkReady();
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'erpUsers')
-    );
+    let unsubErpUsers = () => {};
+    if (isSuperAdmin || user.email) {
+      const erpUsersQuery = isSuperAdmin
+        ? query(collection(db, 'erpUsers'))
+        : query(collection(db, 'erpUsers'), where('email', '==', user.email || ''));
+      unsubErpUsers = onSnapshot(
+        erpUsersQuery,
+        (snap) => {
+          setErpUsers(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<ErpUser, 'id'>) }))
+              .sort((a, b) => getMillis(b.createdAt) - getMillis(a.createdAt))
+          );
+          readyFlags.erpUsers = true;
+          checkReady();
+        },
+        (err) => handleListenerError(err, 'erpUsers', 'erpUsers')
+      );
+    } else {
+      setErpUsers([]);
+      readyFlags.erpUsers = true;
+      checkReady();
+    }
 
     const unsubNotificationPrefs = onSnapshot(
       scopedQuery('notificationPreferences'),
@@ -433,7 +504,7 @@ function ErpAppContent() {
         readyFlags.notificationPreferences = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'notificationPreferences')
+      (err) => handleListenerError(err, 'notificationPreferences', 'notificationPreferences')
     );
 
     let unsubExpiryNotifications = () => {};
@@ -449,13 +520,13 @@ function ErpAppContent() {
           readyFlags.expiryNotifications = true;
           checkReady();
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'expiryNotifications')
+        (err) => handleListenerError(err, 'expiryNotifications', 'expiryNotifications')
       );
     } else {
       let ownRows: ExpiryNotificationRecord[] = [];
       let emailRows: ExpiryNotificationRecord[] = [];
       let ownReady = false;
-      let emailReady = false;
+      let emailReady = !user.email;
 
       const syncMerged = () => {
         const merged = new Map<string, ExpiryNotificationRecord>();
@@ -480,24 +551,27 @@ function ErpAppContent() {
           ownReady = true;
           syncMerged();
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'expiryNotifications')
+        (err) => handleListenerError(err, 'expiryNotifications', 'expiryNotifications')
       );
 
-      const unsubRecipientNotifs = onSnapshot(
-        query(
-          collection(db, 'expiryNotifications'),
-          where('recipientEmail', '==', user.email || '')
-        ),
-        (snap) => {
-          emailRows = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<ExpiryNotificationRecord, 'id'>),
-          }));
-          emailReady = true;
-          syncMerged();
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'expiryNotifications')
-      );
+      let unsubRecipientNotifs = () => {};
+      if (user.email) {
+        unsubRecipientNotifs = onSnapshot(
+          query(
+            collection(db, 'expiryNotifications'),
+            where('recipientEmail', '==', user.email)
+          ),
+          (snap) => {
+            emailRows = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<ExpiryNotificationRecord, 'id'>),
+            }));
+            emailReady = true;
+            syncMerged();
+          },
+          (err) => handleListenerError(err, 'expiryNotifications', 'expiryNotifications')
+        );
+      }
 
       unsubExpiryNotifications = () => {
         unsubOwnNotifs();
@@ -516,7 +590,7 @@ function ErpAppContent() {
         readyFlags.auditLogs = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'auditLogs')
+      (err) => handleListenerError(err, 'auditLogs', 'auditLogs')
     );
 
     const unsubBatches = onSnapshot(
@@ -530,7 +604,7 @@ function ErpAppContent() {
         readyFlags.batches = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'importBatches')
+      (err) => handleListenerError(err, 'importBatches', 'batches')
     );
 
     const unsubRows = onSnapshot(
@@ -544,7 +618,7 @@ function ErpAppContent() {
         readyFlags.rows = true;
         checkReady();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'importedSheetRows')
+      (err) => handleListenerError(err, 'importedSheetRows', 'rows')
     );
 
     return () => {
@@ -587,6 +661,24 @@ function ErpAppContent() {
       };
     }
 
+    if (user?.isAnonymous) {
+      return {
+        role: 'employee',
+        recipientRole: 'office_staff',
+        expiryAlertScope: 'all',
+        assignedVehicleIds: [],
+        assignedDriverId: '',
+        isAdmin: false,
+        isSuspended: false,
+        canEditTrips: true,
+        canDeleteRecords: false,
+        canManageBilling: true,
+        canImportExcel: true,
+        canExportData: true,
+        canManageMasters: true,
+      };
+    }
+
     const emailLower = (user?.email || '').toLowerCase();
     const matched = erpUsers.find((u) => u.email.toLowerCase() === emailLower);
     if (matched) {
@@ -618,7 +710,7 @@ function ErpAppContent() {
       };
     }
 
-    // Uninvited verified users receive read-only/restricted permissions and zero expiry alerts until authorized by Admin
+    // Fail-closed fallback for unauthorized non-anonymous accounts
     return {
       role: 'employee',
       recipientRole: 'office_staff',
@@ -634,7 +726,7 @@ function ErpAppContent() {
       canExportData: false,
       canManageMasters: false,
     };
-  }, [isSuperAdmin, erpUsers, user?.email]);
+  }, [isSuperAdmin, erpUsers, user?.email, user?.isAnonymous]);
 
   // 3. Offline Container Photo Queue & Automatic Sync Controller
   useEffect(() => {
@@ -696,7 +788,7 @@ function ErpAppContent() {
   );
 
   const handleSyncPendingPhotos = useCallback(async () => {
-    if (!user?.uid || !user.emailVerified || syncInFlightRef.current) return;
+    if (!user?.uid || syncInFlightRef.current) return;
     const onlineNow = typeof navigator !== 'undefined' ? navigator.onLine : isOnline;
     if (!onlineNow) return;
 
@@ -715,18 +807,17 @@ function ErpAppContent() {
     }
   }, [
     user?.uid,
-    user?.emailVerified,
     isOnline,
     uploadSinglePendingPhotoToFirestore,
     refreshPendingContainerPhotos,
   ]);
 
-  // Automatically flush offline queue whenever connectivity returns or on sign-in while online
+  // Automatically flush offline queue whenever connectivity returns or on startup while online
   useEffect(() => {
-    if (isOnline && user?.uid && user.emailVerified && pendingContainerPhotos.length > 0) {
+    if (isOnline && user?.uid && pendingContainerPhotos.length > 0) {
       void handleSyncPendingPhotos();
     }
-  }, [isOnline, user?.uid, user?.emailVerified, pendingContainerPhotos.length, handleSyncPendingPhotos]);
+  }, [isOnline, user?.uid, pendingContainerPhotos.length, handleSyncPendingPhotos]);
 
   const handleUploadContainerPhoto = useCallback(
     async (
@@ -734,7 +825,7 @@ function ErpAppContent() {
       metadata: ContainerPhotoTripMetadata
     ): Promise<{ syncedImmediately: boolean }> => {
       if (!user?.uid) {
-        throw new Error('Sign in with a verified ERP account to upload container photos.');
+        throw new Error('ERP session is initializing. Please wait a moment and try again.');
       }
 
       const pendingRecord = buildPendingContainerPhotoRecord({
@@ -742,7 +833,7 @@ function ErpAppContent() {
         metadata,
         uploader: {
           uid: user.uid,
-          displayName: user.displayName || user.email || 'ERP Employee',
+          displayName: user.displayName || user.email || 'ERP Operator',
           email: user.email || '',
           role: userPermissions.role,
           ownerId: user.uid,
@@ -806,14 +897,6 @@ function ErpAppContent() {
     [user?.uid, userPermissions.isAdmin, userPermissions.role, refreshPendingContainerPhotos]
   );
 
-  const handleSignOut = async () => {
-    await signOut(auth);
-    await signOutNativeGoogle();
-    setActiveSection('dashboard');
-    setEditingTrip(null);
-    setPreselectedPartyId(null);
-  };
-
   const handleNavigate = (section: NavSection) => {
     if (section !== 'trip-entry') {
       setEditingTrip(null);
@@ -844,7 +927,7 @@ function ErpAppContent() {
           <div className="font-display text-2xl font-bold tracking-wider uppercase text-white">
             BAPASITARAM ENTERPRISE
           </div>
-          <div className="font-mono text-xs text-slate-400">Loading ERP session...</div>
+          <div className="font-mono text-xs text-slate-400">Connecting ERP session...</div>
         </div>
       </div>
     );
@@ -852,10 +935,42 @@ function ErpAppContent() {
 
   if (!user) {
     return (
-      <AdminLogin
-        authError={authError}
-        onClearError={() => setAuthError(null)}
-      />
+      <div className="min-h-screen bg-[#0b111c] flex items-center justify-center p-6">
+        <div className="max-w-lg w-full bg-[#111827] border border-slate-700 rounded-xl p-7 space-y-5">
+          <div className="space-y-2">
+            <div className="h-1 w-12 bg-orange-600" aria-hidden="true" />
+            <div className="flex items-center gap-2.5 text-white">
+              <ShieldAlert className="w-5 h-5 text-orange-500 shrink-0" />
+              <h1 className="font-display text-2xl font-bold uppercase tracking-wide">
+                ERP Authentication Error
+              </h1>
+            </div>
+            <p className="text-xs font-mono text-slate-400 uppercase tracking-wider">
+              BAPASITARAM ENTERPRISE — Transport Management ERP
+            </p>
+          </div>
+
+          <div
+            role="alert"
+            className="p-4 rounded-lg bg-red-950/50 border border-red-800/70 text-sm text-red-100 leading-relaxed"
+          >
+            {authError ||
+              'Unable to start an anonymous Firebase session. Check your connection and Firebase Authentication settings.'}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={authRetrying}
+              onClick={() => void startAnonymousSignIn()}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] text-sm font-semibold text-white bg-orange-600 hover:bg-orange-500 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${authRetrying ? 'animate-spin' : ''}`} />
+              <span>{authRetrying ? 'Reconnecting...' : 'Retry Connection'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -868,15 +983,8 @@ function ErpAppContent() {
             ERP Access Suspended
           </h1>
           <p className="text-xs text-slate-300 leading-relaxed">
-            Your account ({user.email}) is currently suspended by the BAPASITARAM ENTERPRISE administrator.
+            Access for this session is currently suspended by the BAPASITARAM ENTERPRISE administrator.
           </p>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="px-4 py-2 text-xs font-semibold text-white bg-orange-600 hover:bg-orange-500 rounded-md cursor-pointer"
-          >
-            Sign Out
-          </button>
         </div>
       </div>
     );
@@ -884,6 +992,26 @@ function ErpAppContent() {
 
   const moduleContent = (
     <>
+      {firestoreAccessError && (
+        <div
+          role="alert"
+          className="mb-4 p-3.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 flex items-start gap-3 no-print"
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div className="text-xs leading-relaxed flex-1">
+            <span className="font-semibold">Firestore Access Notice: </span>
+            {firestoreAccessError}
+          </div>
+          <button
+            type="button"
+            onClick={() => setFirestoreAccessError(null)}
+            className="text-xs font-semibold text-amber-900 hover:underline shrink-0 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {activeSection === 'dashboard' && (
         <DashboardView
           userId={user.uid}
@@ -1142,7 +1270,6 @@ function ErpAppContent() {
         permissions={userPermissions}
         activeSection={activeSection}
         onNavigate={handleNavigate}
-        onSignOut={handleSignOut}
         onNewTripClick={handleOpenNewTrip}
         isOnline={isOnline}
         syncingPhotos={syncingPhotos}
@@ -1169,7 +1296,6 @@ function ErpAppContent() {
       permissions={userPermissions}
       activeSection={activeSection}
       onNavigate={handleNavigate}
-      onSignOut={handleSignOut}
       onNewTripClick={handleOpenNewTrip}
       onOpenChecklist={() => setChecklistOpen(true)}
       checklistCompletedCount={checklistCompletedCount}

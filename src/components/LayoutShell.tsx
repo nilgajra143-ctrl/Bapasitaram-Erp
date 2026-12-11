@@ -12,7 +12,6 @@ import {
   BarChart3,
   FileSpreadsheet,
   ShieldCheck,
-  LogOut,
   Menu,
   X,
   Shield,
@@ -30,7 +29,6 @@ interface LayoutShellProps {
   permissions: UserPermissions;
   activeSection: NavSection;
   onNavigate: (section: NavSection) => void;
-  onSignOut: () => void;
   onNewTripClick: () => void;
   onOpenChecklist?: () => void;
   checklistCompletedCount?: number;
@@ -124,7 +122,6 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
   permissions,
   activeSection,
   onNavigate,
-  onSignOut,
   onNewTripClick,
   onOpenChecklist,
   checklistCompletedCount = 0,
@@ -212,33 +209,29 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
         })}
       </nav>
 
-      {/* Operator Profile & Sign Out */}
-      <div className="p-4 bg-[#111827] border-t border-slate-800 space-y-3">
+      {/* Active ERP Session Footer */}
+      <div className="p-4 bg-[#111827] border-t border-slate-800">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-9 h-9 rounded-md bg-[#1d2736] border border-slate-700 flex items-center justify-center shrink-0 font-mono text-xs font-bold text-orange-400">
-            {(user.displayName || user.email || 'A').slice(0, 1).toUpperCase()}
+            {(user.displayName || user.email || 'B').slice(0, 1).toUpperCase()}
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-sm font-semibold text-white truncate">
-              {user.displayName || (permissions.role === 'admin' ? 'Administrator' : 'Staff User')}
+              {user.displayName ||
+                (isSuperAdmin || permissions.role === 'admin'
+                  ? 'Administrator'
+                  : 'ERP Operator')}
             </div>
             <div className="flex items-center gap-1.5 text-xs text-slate-400 truncate">
               {(isSuperAdmin || permissions.role === 'admin') && (
                 <Shield className="w-3 h-3 text-emerald-500 shrink-0" />
               )}
-              <span className="truncate">{user.email}</span>
+              <span className="truncate">
+                {user.email || 'Active Firebase Session'}
+              </span>
             </div>
           </div>
         </div>
-
-        <button
-          type="button"
-          onClick={onSignOut}
-          className="w-full flex items-center justify-center gap-2 px-3 py-2 min-h-[40px] text-xs font-semibold text-slate-200 bg-[#1a2434] hover:bg-slate-800 hover:text-white rounded-md border border-slate-700 transition-colors cursor-pointer"
-        >
-          <LogOut className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-          <span>Sign Out</span>
-        </button>
       </div>
     </div>
   );

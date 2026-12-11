@@ -25,14 +25,14 @@ export const requireAuth = async (
 
   try {
     const decodedToken = await adminAuth.verifyIdToken(token);
-    if (!decodedToken.email_verified) {
-      res.status(403).json({ error: 'Forbidden: Verified Google account required.' });
+    if (!decodedToken.uid) {
+      res.status(401).json({ error: 'Unauthorized: Valid Firebase session required.' });
       return;
     }
     req.user = decodedToken;
     next();
   } catch (error) {
     console.error('Error verifying Firebase ID token:', error);
-    res.status(401).json({ error: 'Unauthorized: Session expired. Please sign in again.' });
+    res.status(401).json({ error: 'Unauthorized: Session expired. Please reload to reconnect.' });
   }
 };

@@ -3016,7 +3016,7 @@ test('Industrial Command Center visual redesign applies Deep Slate, Graphite, In
   const indexHtml = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
   const indexCss = fs.readFileSync(path.join(ROOT_DIR, 'src/index.css'), 'utf8');
   const layoutSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/components/LayoutShell.tsx'), 'utf8');
-  const loginSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/components/AdminLogin.tsx'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
   const dashboardSrc = fs.readFileSync(
     path.join(ROOT_DIR, 'src/components/DashboardView.tsx'),
     'utf8'
@@ -3031,19 +3031,22 @@ test('Industrial Command Center visual redesign applies Deep Slate, Graphite, In
   assert.match(indexCss, /\.erp-industrial-workspace/);
   assert.match(indexCss, /:not\(#freight-bill-a4-content table\)/);
 
-  // LayoutShell: Deep Slate & Graphite sidebar + Industrial Orange primary CTA + preserved Phase 1 Checklist
+  // LayoutShell: Deep Slate & Graphite sidebar + Industrial Orange primary CTA + preserved Phase 1 Checklist (no Sign Out button)
   assert.match(layoutSrc, /bg-\[#0b111c\]/);
   assert.match(layoutSrc, /bg-\[#111827\]/);
   assert.match(layoutSrc, /bg-orange-600/);
   assert.match(layoutSrc, /Phase 1 Checklist/);
   assert.match(layoutSrc, /erp-industrial-workspace/);
+  assert.doesNotMatch(layoutSrc, /Sign Out/);
   assert.doesNotMatch(layoutSrc, /style=\{\{/);
 
-  // AdminLogin: Industrial Command Center login preserving Google popup auth
-  assert.match(loginSrc, /signInWithPopup\(auth, googleProvider\)/);
-  assert.match(loginSrc, /bg-\[#0b111c\]/);
-  assert.match(loginSrc, /bg-orange-600/);
-  assert.doesNotMatch(loginSrc, /style=\{\{/);
+  // Startup & Auth Error UI: Industrial Command Center styling with silent anonymous auth and ZERO Google login screen
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'src/components/AdminLogin.tsx')), false);
+  assert.match(appSrc, /signInSilentlyAnonymously\(auth\)/);
+  assert.match(appSrc, /bg-\[#0b111c\]/);
+  assert.match(appSrc, /bg-orange-600/);
+  assert.doesNotMatch(appSrc, /signInWithPopup/);
+  assert.doesNotMatch(appSrc, /AdminLogin/);
 
   // DashboardView: all requested command modules with real ERP data and zero fake stats/inline styles
   assert.match(dashboardSrc, /Operations Overview/);
@@ -3328,83 +3331,62 @@ test('GitHub Actions cloud APK workflows separate Debug and Release builds, requ
   assert.doesNotMatch(printShaWf, /assembleDebug|assembleRelease/);
 });
 
-test('Native Android Google Sign-In uses @capgo/capacitor-social-login with existing Firebase project, preserves PC Web popup login, and validates google-services.json', async () => {
+test('Silent Firebase Anonymous Authentication removes Google Sign-In UI across Web and Android, preserves existing Firebase project & hardened Firestore rules, and formats auth errors clearly', async () => {
   const capConfigSrc = fs.readFileSync(path.join(ROOT_DIR, 'capacitor.config.ts'), 'utf8');
   const firebaseSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/firebase.ts'), 'utf8');
-  const nativeAuthSrc = fs.readFileSync(
-    path.join(ROOT_DIR, 'src/utils/nativeGoogleAuth.ts'),
+  const anonAuthSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/utils/anonymousAuth.ts'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
+  const mobileShellSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/components/MobileAppShell.tsx'),
     'utf8'
   );
-  const loginSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/components/AdminLogin.tsx'), 'utf8');
-  const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/App.tsx'), 'utf8');
-  const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+  const serverAuthSrc = fs.readFileSync(path.join(ROOT_DIR, 'server/auth.ts'), 'utf8');
+  const rulesSrc = fs.readFileSync(path.join(ROOT_DIR, 'firestore.rules'), 'utf8');
   const webFirebaseCfg = JSON.parse(
     fs.readFileSync(path.join(ROOT_DIR, 'firebase-applet-config.json'), 'utf8')
   );
 
-  // 1. Plugin installed & capacitor.config.ts bundles ONLY Google provider
-  assert.ok(pkgJson.dependencies['@capgo/capacitor-social-login']);
-  assert.match(capConfigSrc, /appId:\s*'com\.bapasitaram\.transporterp'/);
-  assert.match(capConfigSrc, /SocialLogin:/);
-  assert.match(capConfigSrc, /google:\s*true/);
-  assert.match(capConfigSrc, /facebook:\s*false/);
-  assert.match(capConfigSrc, /apple:\s*false/);
-  assert.match(capConfigSrc, /twitter:\s*false/);
-
-  // 2. Existing Firebase project & Web OAuth Client ID reused without creating a new project
+  // 1. Existing Firebase project & Android package ID preserved unchanged
   assert.equal(webFirebaseCfg.projectId, 'project-bb532c5d-caa8-4900-a11');
   assert.equal(webFirebaseCfg.firestoreDatabaseId, 'ai-studio-914e08fc-768d-4fdb-a892-abe3b764cf48');
-  assert.ok(webFirebaseCfg.oAuthClientId.endsWith('.apps.googleusercontent.com'));
-  assert.match(firebaseSrc, /export const GOOGLE_WEB_CLIENT_ID/);
+  assert.match(capConfigSrc, /appId:\s*'com\.bapasitaram\.transporterp'/);
 
-  // 3. Native Android Google Sign-In uses Credential Manager + signInWithCredential while preserving PC Web popup
-  assert.match(nativeAuthSrc, /skipAuthOnlyAuthorizationAfterSignIn:\s*true/);
-  assert.match(nativeAuthSrc, /webClientId:\s*GOOGLE_WEB_CLIENT_ID/);
-  assert.doesNotMatch(nativeAuthSrc, /scopes\s*:\s*\[/);
-  assert.match(loginSrc, /signInWithNativeGoogle/);
-  assert.match(loginSrc, /GoogleAuthProvider\.credential\(idToken\)/);
-  assert.match(loginSrc, /signInWithCredential\(auth, credential\)/);
-  assert.match(loginSrc, /signInWithPopup\(auth, googleProvider\)/);
-  assert.doesNotMatch(loginSrc, /signInWithRedirect/);
-  assert.match(appSrc, /signOutNativeGoogle/);
+  // 2. Zero Google Sign-In UI, zero AdminLogin page, zero Sign Out buttons in Web or Android shells
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'src/components/AdminLogin.tsx')), false);
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'src/utils/nativeGoogleAuth.ts')), false);
+  assert.doesNotMatch(firebaseSrc, /GoogleAuthProvider/);
+  assert.doesNotMatch(appSrc, /AdminLogin|signInWithPopup|signInWithRedirect|signOut\(/);
+  assert.doesNotMatch(mobileShellSrc, /Sign Out/);
 
-  // 3b. Verify MainActivity.java patcher implements ModifiedMainActivityForSocialLoginPlugin cleanly and is wired in CI
-  const mainActHelperUrl = new URL(
-    '../android-setup/prepare-android-mainactivity.mjs',
-    import.meta.url
+  // 3. Silent Firebase Anonymous Authentication on startup opens Command Dashboard directly
+  assert.match(anonAuthSrc, /signInAnonymously\(authInstance\)/);
+  assert.match(appSrc, /useState<NavSection>\('dashboard'\)/);
+  assert.match(appSrc, /onAuthStateChanged\(auth,/);
+  assert.match(appSrc, /signInSilentlyAnonymously\(auth\)/);
+  assert.match(appSrc, /Retry Connection/);
+  assert.match(appSrc, /ERP Authentication Error/);
+
+  // 4. Anonymous auth error formatter provides clear, actionable guidance
+  const { formatAnonymousAuthError } = await import('../src/utils/anonymousAuth.ts');
+  assert.match(
+    formatAnonymousAuthError({ code: 'auth/operation-not-allowed' }),
+    /Anonymous Authentication is disabled/i
   );
-  const { patchAndroidMainActivityJava } = await import(mainActHelperUrl.href);
-  const stockMainActivity = `package com.bapasitaram.transporterp;\n\nimport com.getcapacitor.BridgeActivity;\n\npublic class MainActivity extends BridgeActivity {}\n`;
-  const patchedMainActivity = patchAndroidMainActivityJava(stockMainActivity);
-  assert.match(patchedMainActivity, /^package com\.bapasitaram\.transporterp;/m);
-  assert.match(patchedMainActivity, /implements ModifiedMainActivityForSocialLoginPlugin/);
-  assert.match(patchedMainActivity, /handleGoogleLoginIntent\(requestCode, data\)/);
-  assert.match(patchedMainActivity, /IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin/);
-  assert.equal(patchAndroidMainActivityJava(patchedMainActivity), patchedMainActivity);
-  assert.throws(() =>
-    patchAndroidMainActivityJava('package com.wrong.app;\npublic class MainActivity {}')
+  assert.match(
+    formatAnonymousAuthError({ code: 'auth/admin-restricted-operation' }),
+    /project-bb532c5d-caa8-4900-a11/
+  );
+  assert.match(
+    formatAnonymousAuthError({ code: 'auth/network-request-failed' }),
+    /internet connection/i
   );
 
-  const debugWfSrc = fs.readFileSync(
-    path.join(ROOT_DIR, '.github/workflows/android-debug-apk.yml'),
-    'utf8'
-  );
-  const releaseWfSrc = fs.readFileSync(
-    path.join(ROOT_DIR, '.github/workflows/android-release-apk.yml'),
-    'utf8'
-  );
-  assert.match(debugWfSrc, /prepare-android-mainactivity\.mjs/);
-  assert.match(releaseWfSrc, /prepare-android-mainactivity\.mjs/);
-  assert.match(debugWfSrc, /verify-google-services\.mjs --apk-sha1/);
+  // 5. Backend API routes still enforce Firebase ID token verification & Firestore rules remain hardened (not public)
+  assert.match(serverAuthSrc, /adminAuth\.verifyIdToken\(token\)/);
+  assert.match(rulesSrc, /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;/);
+  assert.doesNotMatch(rulesSrc, /allow read, write: if true;/);
 
-  // 3c. Verify [16] Account reauth failed produces accurate OAuth consent + SHA-1 diagnostics (never misclassified as cancellation)
-  assert.match(nativeAuthSrc, /filterByAuthorizedAccounts:\s*false/);
-  assert.match(nativeAuthSrc, /autoSelectEnabled:\s*false/);
-  assert.match(nativeAuthSrc, /combined\.includes\('reauth failed'\)\s*\|\|\s*combined\.includes\('\[16\]'\)/);
-  assert.match(nativeAuthSrc, /OAuth Consent Screen/);
-  assert.match(nativeAuthSrc, /Test users/);
-
-  // 4. Verify google-services.json validator catches mismatches, missing SHA-1 client_type=1, and APK SHA-1 certificate_hash mismatch
+  // 6. Verify Android build helpers & google-services.json validator remain intact
   const verifyScriptUrl = new URL('../android-setup/verify-google-services.mjs', import.meta.url);
   const { validateGoogleServicesConfig, formatSha1WithColons } = await import(verifyScriptUrl.href);
 

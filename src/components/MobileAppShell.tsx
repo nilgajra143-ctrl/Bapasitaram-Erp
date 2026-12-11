@@ -11,7 +11,6 @@ import {
   Gauge,
   IndianRupee,
   LayoutGrid,
-  LogOut,
   PlusCircle,
   ReceiptText,
   RefreshCw,
@@ -49,7 +48,6 @@ interface MobileAppShellProps {
   permissions: UserPermissions;
   activeSection: NavSection;
   onNavigate: (section: NavSection) => void;
-  onSignOut: () => void;
   onNewTripClick: () => void;
   isOnline: boolean;
   syncingPhotos: boolean;
@@ -104,7 +102,6 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   permissions,
   activeSection,
   onNavigate,
-  onSignOut,
   onNewTripClick,
   isOnline,
   syncingPhotos,
@@ -564,7 +561,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                     ERP Mobile Modules
                   </h2>
                   <p className="text-xs text-slate-400">
-                    {user.displayName || user.email} · {roleLabel}
+                    {user.displayName || user.email || 'ERP Operator'} · {roleLabel}
                   </p>
                 </div>
                 <button
@@ -680,21 +677,6 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                   <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
                 </button>
               )}
-            </div>
-
-            {/* Sign Out Footer */}
-            <div className="px-4 py-3 border-t border-slate-800 bg-[#0b111c]">
-              <button
-                type="button"
-                onClick={() => {
-                  setModulesSheetOpen(false);
-                  onSignOut();
-                }}
-                className="w-full min-h-[48px] rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <LogOut className="w-4 h-4 text-orange-400" />
-                <span>Sign Out ({user.email})</span>
-              </button>
             </div>
           </div>
         </div>

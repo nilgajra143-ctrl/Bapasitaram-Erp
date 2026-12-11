@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth } from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -46,10 +46,6 @@ function createPersistentFirestore(): Firestore {
 // CRITICAL: Pass firestoreDatabaseId from firebase-applet-config.json
 export const db = createPersistentFirestore();
 export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-export const GOOGLE_WEB_CLIENT_ID: string = firebaseConfig.oAuthClientId || '';
 export const BOOTSTRAP_ADMIN_EMAIL = 'nilgajra143@gmail.com';
 
 export enum OperationType {

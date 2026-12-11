@@ -14,7 +14,11 @@ export async function recordAuditLog(params: {
   const logId = generateSafeDocId('aud');
   try {
     await setDoc(doc(collection(db, 'auditLogs'), logId), {
-      actorEmail: clampStr(auth.currentUser?.email || 'unknown', 120),
+      actorEmail: clampStr(
+        auth.currentUser?.email ||
+          (auth.currentUser?.isAnonymous ? 'anonymous-session' : 'unknown'),
+        120
+      ),
       actorRole: params.actorRole,
       action: params.action,
       module: clampStr(params.module, 50) || 'ERP',
