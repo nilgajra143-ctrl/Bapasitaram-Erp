@@ -31,8 +31,34 @@ jobs:
           cache: 'npm'
           cache-dependency-path: 'package-lock.json'
 
-      - name: Install Dependencies (Deterministic Lockfile Resolution)
-        run: npm ci --no-audit --no-fund
+      - name: Install Dependencies (Windows x64 Optional Native Bindings)
+        shell: pwsh
+        run: |
+          npm ci --include=optional --no-audit --no-fund
+
+          $requiredBindings = @(
+            "node_modules/@rolldown/binding-win32-x64-msvc",
+            "node_modules/@tailwindcss/oxide-win32-x64-msvc",
+            "node_modules/lightningcss-win32-x64-msvc",
+            "node_modules/@esbuild/win32-x64"
+          )
+          if (Test-Path "node_modules/rollup") {
+            $requiredBindings += "node_modules/@rollup/rollup-win32-x64-msvc"
+          }
+
+          $missing = $requiredBindings | Where-Object { -not (Test-Path $_) }
+          if ($missing.Count -gt 0) {
+            Write-Warning "Missing Windows x64 optional bindings after npm ci: $($missing -join ', '). Re-resolving optional dependencies cleanly for Windows x64..."
+            Remove-Item -Recurse -Force node_modules -ErrorAction SilentlyContinue
+            Remove-Item -Force package-lock.json -ErrorAction SilentlyContinue
+            npm install --include=optional --no-audit --no-fund
+            $stillMissing = $requiredBindings | Where-Object { -not (Test-Path $_) }
+            if ($stillMissing.Count -gt 0) {
+              Write-Error "Required Windows x64 native bindings are still missing: $($stillMissing -join ', ')"
+              exit 1
+            }
+          }
+          Write-Host "Verified all Windows x64 native optional bindings are installed."
 
       - name: Build Web Bundle & Windows Setup + Portable EXE (electron-builder)
         env:

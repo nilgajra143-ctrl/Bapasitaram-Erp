@@ -3559,7 +3559,11 @@ test('Windows Desktop EXE setup hardens Electron shell, serves dist/ safely on l
 
   assert.match(winWf, /workflow_dispatch:/);
   assert.match(winWf, /runs-on:\s*windows-latest/);
-  assert.match(winWf, /npm ci --no-audit --no-fund/);
+  assert.match(winWf, /npm ci --include=optional --no-audit --no-fund/);
+  assert.match(winWf, /@rolldown\/binding-win32-x64-msvc/);
+  assert.match(winWf, /@tailwindcss\/oxide-win32-x64-msvc/);
+  assert.match(winWf, /lightningcss-win32-x64-msvc/);
+  assert.match(winWf, /@esbuild\/win32-x64/);
   assert.match(winWf, /CSC_IDENTITY_AUTO_DISCOVERY:\s*'false'/);
   assert.match(winWf, /npm run build:exe/);
   assert.match(winWf, /Bapasitaram-ERP-Setup-\*\.exe/);
@@ -3567,6 +3571,25 @@ test('Windows Desktop EXE setup hardens Electron shell, serves dist/ safely on l
   assert.match(winWf, /actions\/upload-artifact@v4/);
   assert.match(gitignoreSrc, /dist-exe\//);
   assert.match(gitignoreSrc, /\*\.exe/);
+
+  // 5. Verify package-lock.json includes BOTH Windows x64 and Linux x64 native optional bindings
+  const pkgLock = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package-lock.json'), 'utf8'));
+  for (const requiredBinding of [
+    'node_modules/@rolldown/binding-win32-x64-msvc',
+    'node_modules/@tailwindcss/oxide-win32-x64-msvc',
+    'node_modules/lightningcss-win32-x64-msvc',
+    'node_modules/@esbuild/win32-x64',
+    'node_modules/@typescript/typescript-win32-x64',
+    'node_modules/@rolldown/binding-linux-x64-gnu',
+    'node_modules/@tailwindcss/oxide-linux-x64-gnu',
+    'node_modules/lightningcss-linux-x64-gnu',
+    'node_modules/@esbuild/linux-x64',
+  ]) {
+    assert.ok(
+      pkgLock.packages?.[requiredBinding]?.version,
+      `Missing cross-platform optional dependency in package-lock.json: ${requiredBinding}`
+    );
+  }
 });
 
 
