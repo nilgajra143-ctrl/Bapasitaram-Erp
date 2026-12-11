@@ -23,6 +23,8 @@ service-account*.json
 # Generated Android Capacitor project & local build outputs
 android/
 dist-apk/
+dist-exe/
 *.apk
 *.aab
+*.exe
 .gmp_cache/

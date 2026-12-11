@@ -55,6 +55,8 @@ jobs:
 
       - name: Install Dependencies (Deterministic Lockfile Resolution)
         if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: npm ci --no-audit --no-fund
 
       - name: Build Web ERP Bundle (dist/)

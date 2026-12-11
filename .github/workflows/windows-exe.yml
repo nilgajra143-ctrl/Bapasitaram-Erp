@@ -1,0 +1,67 @@
+name: Windows Desktop EXE (Installer & Portable)
+
+# Manual cloud build for Windows 10/11 (.exe installer + standalone portable .exe).
+# - Runs free on GitHub Actions windows-latest (no paid services, no secrets required).
+# - Reuses existing Firebase project (project-bb532c5d-caa8-4900-a11) and Firestore database.
+# - Uploads compiled .exe files and SHA-256 checksums as Private Workflow Artifacts.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-desktop-exe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows-exe:
+    name: Build Windows x64 EXE
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout Private Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 (With npm Cache)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'package-lock.json'
+
+      - name: Install Dependencies (Deterministic Lockfile Resolution)
+        run: npm ci --no-audit --no-fund
+
+      - name: Build Web Bundle & Windows Setup + Portable EXE (electron-builder)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run build:exe
+
+      - name: Verify EXE Outputs & Generate SHA-256 Checksums
+        shell: pwsh
+        run: |
+          $setupExe = Get-ChildItem -Path "dist-exe" -Filter "Bapasitaram-ERP-Setup-*.exe" -File
+          $portableExe = Get-ChildItem -Path "dist-exe" -Filter "Bapasitaram-ERP-Portable-*.exe" -File
+          if ($setupExe.Count -eq 0 -or $portableExe.Count -eq 0) {
+            Write-Error "Expected both Setup and Portable .exe files in dist-exe/"
+            Get-ChildItem -Path "dist-exe" -ErrorAction SilentlyContinue
+            exit 1
+          }
+          $exeFiles = @($setupExe) + @($portableExe)
+          foreach ($file in $exeFiles) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($file.Name)" | Out-File -FilePath "$($file.FullName).sha256" -Encoding ascii
+            Write-Host "Built: $($file.Name) ($([Math]::Round($file.Length / 1MB, 2)) MB)"
+          }
+
+      - name: Upload Private Windows EXE Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bapasitaram-erp-windows-exe-${{ github.run_number }}
+          path: |
+            dist-exe/*.exe
+            dist-exe/*.sha256
+          retention-days: 14
+          if-no-files-found: error

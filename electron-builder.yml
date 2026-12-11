@@ -1,0 +1,42 @@
+appId: com.bapasitaram.transporterp.desktop
+productName: Bapasitaram ERP
+copyright: Copyright © BAPASITARAM ENTERPRISE
+asar: true
+beforeBuild: ./electron/before-build.cjs
+
+directories:
+  output: dist-exe
+
+files:
+  - dist/**/*
+  - electron/**/*
+  - package.json
+  - '!node_modules/**'
+  - '!**/*.map'
+  - '!dist-apk/**'
+  - '!dist-exe/**'
+  - '!android/**'
+  - '!android-setup/**'
+  - '!tests/**'
+  - '!.github/**'
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Bapasitaram ERP
+  artifactName: Bapasitaram-ERP-Setup-${version}.exe
+
+portable:
+  artifactName: Bapasitaram-ERP-Portable-${version}.exe

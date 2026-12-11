@@ -3478,4 +3478,95 @@ test('Native Android Google Sign-In uses @capgo/capacitor-social-login with exis
   assert.ok(missingSha1Client.warnings.some((w: string) => w.includes('client_type=1')));
 });
 
+test('Windows Desktop EXE setup hardens Electron shell, serves dist/ safely on localhost, allows Firebase Auth popups, and configures NSIS + Portable builds', async () => {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const { resolveSafeDistFile, startLocalDistServer } = require(
+    path.join(ROOT_DIR, 'electron/static-server.cjs')
+  );
+  const { classifyWindowUrl, sanitizeUserAgentForGoogleAuth } = require(
+    path.join(ROOT_DIR, 'electron/url-policy.cjs')
+  );
+
+  // 1. URL policy allows Firebase Auth popups + WhatsApp/mailto external links, blocks unknown/unsafe URLs
+  assert.equal(
+    classifyWindowUrl('https://project-bb532c5d-caa8-4900-a11.firebaseapp.com/__/auth/handler'),
+    'auth_popup'
+  );
+  assert.equal(classifyWindowUrl('https://accounts.google.com/o/oauth2/auth'), 'auth_popup');
+  assert.equal(classifyWindowUrl('https://wa.me/919825011223?text=Hello'), 'external');
+  assert.equal(classifyWindowUrl('mailto:accounts@example.com'), 'external');
+  assert.equal(classifyWindowUrl('https://evil.example.com/phish'), 'deny');
+  assert.equal(classifyWindowUrl('javascript:alert(1)'), 'deny');
+  assert.equal(classifyWindowUrl('file:///C:/Windows/System32/cmd.exe'), 'deny');
+
+  // 2. User-Agent sanitizer strips Electron token for Google Sign-In compatibility
+  const sanitizedUa = sanitizeUserAgentForGoogleAuth(
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/136.0.0.0 Electron/45.5.0 Safari/537.36'
+  );
+  assert.doesNotMatch(sanitizedUa, /Electron\//i);
+  assert.match(sanitizedUa, /Chrome\/136\.0\.0\.0/);
+
+  // 3. Static server blocks path traversal and serves dist/ over loopback 127.0.0.1
+  const distDir = path.join(ROOT_DIR, 'dist');
+  if (fs.existsSync(path.join(distDir, 'index.html'))) {
+    assert.equal(resolveSafeDistFile(distDir, '/../../package.json'), null);
+    assert.equal(resolveSafeDistFile(distDir, '/'), path.join(distDir, 'index.html'));
+    assert.equal(resolveSafeDistFile(distDir, '/trips/history'), path.join(distDir, 'index.html'));
+
+    const handle = await startLocalDistServer(distDir, 0);
+    try {
+      assert.match(handle.url, /^http:\/\/localhost:\d+$/);
+      const res = await fetch(handle.url);
+      assert.equal(res.status, 200);
+      const html = await res.text();
+      assert.match(html, /BAPASITARAM ENTERPRISE/);
+    } finally {
+      await new Promise<void>((resolve) => handle.server.close(() => resolve()));
+    }
+  }
+
+  // 4. Verify hardened Electron main/preload, builder config, package.json, .gitignore, and Windows CI workflow
+  const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'electron/main.cjs'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(ROOT_DIR, 'electron/preload.cjs'), 'utf8');
+  const builderCfg = fs.readFileSync(path.join(ROOT_DIR, 'electron-builder.yml'), 'utf8');
+  const winWf = fs.readFileSync(path.join(ROOT_DIR, '.github/workflows/windows-exe.yml'), 'utf8');
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+  const gitignoreSrc = fs.readFileSync(path.join(ROOT_DIR, '.gitignore'), 'utf8');
+
+  assert.match(mainSrc, /contextIsolation:\s*true/);
+  assert.match(mainSrc, /nodeIntegration:\s*false/);
+  assert.match(mainSrc, /sandbox:\s*true/);
+  assert.match(mainSrc, /setWindowOpenHandler/);
+  assert.match(preloadSrc, /contextBridge\.exposeInMainWorld/);
+
+  assert.match(builderCfg, /appId:\s*com\.bapasitaram\.transporterp\.desktop/);
+  assert.match(builderCfg, /beforeBuild:\s*\.\/electron\/before-build\.cjs/);
+  assert.match(builderCfg, /!node_modules\/\*\*/);
+  assert.match(builderCfg, /target:\s*nsis/);
+  assert.match(builderCfg, /target:\s*portable/);
+  assert.match(builderCfg, /Bapasitaram-ERP-Setup-\$\{version\}\.exe/);
+  assert.match(builderCfg, /Bapasitaram-ERP-Portable-\$\{version\}\.exe/);
+
+  const beforeBuildHook = require(path.join(ROOT_DIR, 'electron/before-build.cjs'));
+  assert.equal(await beforeBuildHook(), false);
+
+  assert.equal(pkgJson.main, 'electron/main.cjs');
+  assert.equal(pkgJson.author, 'BAPASITARAM ENTERPRISE');
+  assert.ok(pkgJson.devDependencies.electron);
+  assert.ok(pkgJson.devDependencies['electron-builder']);
+  assert.match(pkgJson.scripts['build:exe'], /electron-builder --win nsis portable/);
+
+  assert.match(winWf, /workflow_dispatch:/);
+  assert.match(winWf, /runs-on:\s*windows-latest/);
+  assert.match(winWf, /npm ci --no-audit --no-fund/);
+  assert.match(winWf, /CSC_IDENTITY_AUTO_DISCOVERY:\s*'false'/);
+  assert.match(winWf, /npm run build:exe/);
+  assert.match(winWf, /Bapasitaram-ERP-Setup-\*\.exe/);
+  assert.match(winWf, /Bapasitaram-ERP-Portable-\*\.exe/);
+  assert.match(winWf, /actions\/upload-artifact@v4/);
+  assert.match(gitignoreSrc, /dist-exe\//);
+  assert.match(gitignoreSrc, /\*\.exe/);
+});
+
 

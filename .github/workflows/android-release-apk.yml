@@ -65,6 +65,8 @@ jobs:
           packages: 'platforms;android-36 build-tools;36.0.0 platform-tools'
 
       - name: Install Dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: npm install --no-audit --no-fund
 
       - name: Build Web ERP Bundle (dist/)
